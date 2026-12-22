@@ -114,10 +114,6 @@
     .translation-result {
       min-height: 84px;
     }
-    .translation-result:empty::before {
-      color: #636a60;
-      content: "英訳がここに表示されます";
-    }
     .result-actions {
       display: flex;
       align-items: center;
@@ -189,13 +185,18 @@
     <label class="field-label" for="source">中国語</label>
     <textarea id="source" placeholder="例：你好，很高兴认识你。" maxlength="10000" spellcheck="false"></textarea>
 
-    <label class="field-label" for="translation-result">英訳</label>
-    <pre class="result translation-result" id="translation-result" aria-live="polite"></pre>
+    <label class="field-label" for="english">英訳（編集できます）</label>
+    <textarea class="translation-result" id="english" placeholder="英訳がここに表示されます" maxlength="10000" spellcheck="false"></textarea>
     <div class="result-actions">
       <p id="translation-status" role="status">Translator APIを確認中…</p>
       <button id="translate" type="button" disabled>英訳</button>
     </div>
     <progress class="translation-progress" id="translation-progress" max="1" value="0" aria-label="翻訳モデルのダウンロード進捗" hidden></progress>
+    <div class="result-actions">
+      <p id="reverse-status" role="status">Translator APIを確認中…</p>
+      <button id="reverse-translate" type="button" disabled>英語→中国語（入力に反映）</button>
+    </div>
+    <progress class="translation-progress" id="reverse-progress" max="1" value="0" aria-label="逆翻訳モデルのダウンロード進捗" hidden></progress>
 
     <div class="options">
       <label for="tone">声調表記</label>
@@ -224,7 +225,7 @@
     </div>
     <p id="speech-status" role="status" aria-live="polite">中国語音声を確認中…</p>
 
-    <p class="footnote">声調や読みは文脈によって変わることがあります。ピンイン変換と英訳にはブラウザー内蔵の機能を使います。初回の英訳ではモデルのダウンロードが必要な場合があります。読み上げ時のデータの扱いはブラウザーやOSの仕様によります。</p>
+    <p class="footnote">声調や読みは文脈によって変わることがあります。英訳にはブラウザー内蔵のモデルを使い、初回はダウンロードが必要な場合があります。読み上げ時のデータの扱いはブラウザーやOSの仕様によります。</p>
     <a class="back-link" href="index.html">← top</a>
   </main>
 
@@ -234,10 +235,13 @@
     const result = document.getElementById('result');
     const status = document.getElementById('status');
     const copy = document.getElementById('copy');
-    const translationResult = document.getElementById('translation-result');
+    const english = document.getElementById('english');
     const translationStatus = document.getElementById('translation-status');
     const translationProgress = document.getElementById('translation-progress');
     const translateButton = document.getElementById('translate');
+    const reverseStatus = document.getElementById('reverse-status');
+    const reverseProgress = document.getElementById('reverse-progress');
+    const reverseButton = document.getElementById('reverse-translate');
     const speechVoice = document.getElementById('speech-voice');
     const speak = document.getElementById('speak');
     const speechStatus = document.getElementById('speech-status');
@@ -248,14 +252,26 @@
     const supportsTranslator = 'Translator' in self;
     let translationAvailability = 'checking';
     let translationError = '';
+    let reverseAvailability = 'checking';
+    let reverseError = '';
     let translationBusy = false;
+    let reverseBusy = false;
     let inputVersion = 0;
+    let englishVersion = 0;
     let translationOperation = 0;
+    let reverseOperation = 0;
     let translator = null;
+    let reverseTranslator = null;
+    let applyingReverseTranslation = false;
 
     const updateTranslateButton = () => {
       const canTranslate = ['available', 'downloadable', 'downloading'].includes(translationAvailability);
-      translateButton.disabled = !supportsTranslator || !canTranslate || translationBusy || !source.value.trim();
+      translateButton.disabled = !supportsTranslator || !canTranslate || translationBusy || reverseBusy || !source.value.trim();
+    };
+
+    const updateReverseButton = () => {
+      const canTranslate = ['available', 'downloadable', 'downloading'].includes(reverseAvailability);
+      reverseButton.disabled = !supportsTranslator || !canTranslate || translationBusy || reverseBusy || !english.value.trim();
     };
 
     const getTranslationReadinessMessage = () => {
@@ -270,51 +286,90 @@
       return '翻訳機能の利用可否を確認できませんでした。';
     };
 
-    const checkTranslatorAvailability = async () => {
+    const getReverseReadinessMessage = () => {
+      if (!supportsTranslator) return 'このブラウザーは Translator API に対応していません。';
+      if (reverseAvailability === 'checking') return 'Translator APIを確認中…';
+      if (reverseAvailability === 'unavailable') return '英語→中国語の翻訳はこのブラウザーまたは端末で利用できません。対応状況、端末性能、空き容量、通信設定を確認してください。';
+      if (reverseAvailability === 'error') return `翻訳機能を確認できませんでした: ${reverseError}`;
+      if (!english.value.trim()) return '英訳欄に英語を入力してください。';
+      if (reverseAvailability === 'available') return '実行すると翻訳結果で中国語欄を置き換えます。';
+      if (reverseAvailability === 'downloading') return '初回の逆翻訳時にモデルをダウンロードします。';
+      if (reverseAvailability === 'downloadable') return '初回の逆翻訳時にモデルをダウンロードします。';
+      return '翻訳機能の利用可否を確認できませんでした。';
+    };
+
+    const queryAvailability = async (sourceLanguage, targetLanguage) => {
       if (!supportsTranslator) {
-        translationAvailability = 'unavailable';
-        translationStatus.textContent = getTranslationReadinessMessage();
-        updateTranslateButton();
-        return;
+        return { availability: 'unavailable', error: '' };
       }
 
       let timeoutId;
       try {
         const availability = Translator.availability({
-          sourceLanguage: 'zh',
-          targetLanguage: 'en',
+          sourceLanguage,
+          targetLanguage,
         });
-        translationAvailability = await Promise.race([
+        const value = await Promise.race([
           availability,
           new Promise((_, reject) => {
             timeoutId = window.setTimeout(() => reject(new Error('確認がタイムアウトしました。')), 15000);
           }),
         ]);
-        if (!['available', 'downloadable', 'downloading', 'unavailable'].includes(translationAvailability)) {
-          translationAvailability = 'error';
-          translationError = '利用可否が不明です。';
+        if (['available', 'downloadable', 'downloading', 'unavailable'].includes(value)) {
+          return { availability: value, error: '' };
         }
+        return { availability: 'error', error: '利用可否が不明です。' };
       } catch (error) {
-        translationAvailability = 'error';
-        translationError = error instanceof Error ? error.message : String(error);
+        return { availability: 'error', error: error instanceof Error ? error.message : String(error) };
       } finally {
         window.clearTimeout(timeoutId);
       }
+    };
+
+    const checkTranslatorAvailability = async () => {
+      const { availability, error } = await queryAvailability('zh', 'en');
+      translationAvailability = availability;
+      translationError = error;
       translationStatus.textContent = getTranslationReadinessMessage();
       updateTranslateButton();
     };
 
+    const checkReverseAvailability = async () => {
+      const { availability, error } = await queryAvailability('en', 'zh');
+      reverseAvailability = availability;
+      reverseError = error;
+      reverseStatus.textContent = getReverseReadinessMessage();
+      updateReverseButton();
+    };
+
     void checkTranslatorAvailability();
+    void checkReverseAvailability();
 
     source.addEventListener('input', () => {
       inputVersion += 1;
-      translationResult.textContent = '';
+      if (!applyingReverseTranslation) {
+        english.value = '';
+        englishVersion += 1;
+        reverseStatus.textContent = reverseBusy
+          ? '中国語入力が変更されました。現在の処理後にもう一度逆翻訳してください。'
+          : getReverseReadinessMessage();
+      }
       translationProgress.hidden = true;
       translationProgress.value = 0;
       translationStatus.textContent = translationBusy
         ? '入力が変更されました。現在の処理後にもう一度英訳してください。'
         : getTranslationReadinessMessage();
       updateTranslateButton();
+      updateReverseButton();
+    });
+
+    english.addEventListener('input', () => {
+      englishVersion += 1;
+      reverseStatus.textContent = reverseBusy
+        ? '英訳が変更されました。現在の処理後にもう一度逆翻訳してください。'
+        : getReverseReadinessMessage();
+      updateTranslateButton();
+      updateReverseButton();
     });
 
     translateButton.addEventListener('click', async () => {
@@ -322,13 +377,15 @@
       if (!text || translationBusy || !supportsTranslator) return;
 
       const requestInputVersion = inputVersion;
+      const requestEnglishVersion = englishVersion;
       const requestOperation = ++translationOperation;
+      let applied = false;
       translationBusy = true;
-      translationResult.textContent = '';
       translationProgress.hidden = true;
       translationProgress.value = 0;
       translationStatus.textContent = '翻訳モデルを準備しています…';
       updateTranslateButton();
+      updateReverseButton();
 
       try {
         if (!translator) {
@@ -341,34 +398,101 @@
                 translationProgress.value = Math.min(1, Math.max(0, event.loaded));
                 translationProgress.hidden = false;
                 const percent = Math.floor(translationProgress.value * 100);
-                const changed = requestInputVersion !== inputVersion;
+                const changed = requestInputVersion !== inputVersion || requestEnglishVersion !== englishVersion;
                 translationStatus.textContent = changed
-                  ? `モデルのダウンロード中 ${percent}%。入力が変わったため、完了後に再翻訳してください。`
+                  ? `モデルのダウンロード中 ${percent}%。入力が変更されたため、完了後に再翻訳してください。`
                   : `翻訳モデルをダウンロード中 ${percent}%`;
               });
             },
           });
         }
 
-        if (requestInputVersion !== inputVersion || text !== source.value.trim()) return;
+        if (requestInputVersion !== inputVersion || requestEnglishVersion !== englishVersion || text !== source.value.trim()) return;
         translationProgress.hidden = true;
         translationStatus.textContent = '英訳しています…';
         const translatedText = await translator.translate(text);
-        if (requestInputVersion === inputVersion && text === source.value.trim()) {
-          translationResult.textContent = translatedText;
+        if (requestInputVersion === inputVersion && requestEnglishVersion === englishVersion && text === source.value.trim()) {
+          english.value = translatedText;
+          englishVersion += 1;
+          applied = true;
           translationStatus.textContent = '翻訳しました。';
+          reverseStatus.textContent = getReverseReadinessMessage();
         }
       } catch (error) {
-        if (requestInputVersion === inputVersion) {
+        if (requestInputVersion === inputVersion && requestEnglishVersion === englishVersion) {
           translationStatus.textContent = `翻訳に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
         }
       } finally {
         translationBusy = false;
         translationProgress.hidden = true;
-        if (requestOperation === translationOperation && requestInputVersion !== inputVersion) {
+        if (requestOperation === translationOperation && !applied && (requestInputVersion !== inputVersion || requestEnglishVersion !== englishVersion)) {
           translationStatus.textContent = '入力が変更されたため古い結果は破棄しました。もう一度英訳してください。';
         }
         updateTranslateButton();
+        updateReverseButton();
+      }
+    });
+
+    reverseButton.addEventListener('click', async () => {
+      const text = english.value.trim();
+      if (!text || translationBusy || reverseBusy || !supportsTranslator) return;
+
+      const requestInputVersion = inputVersion;
+      const requestEnglishVersion = englishVersion;
+      const requestOperation = ++reverseOperation;
+      let applied = false;
+      reverseBusy = true;
+      reverseProgress.hidden = true;
+      reverseProgress.value = 0;
+      reverseStatus.textContent = '逆翻訳モデルを準備しています…';
+      updateTranslateButton();
+      updateReverseButton();
+
+      try {
+        if (!reverseTranslator) {
+          reverseTranslator = await Translator.create({
+            sourceLanguage: 'en',
+            targetLanguage: 'zh',
+            monitor(monitor) {
+              monitor.addEventListener('downloadprogress', (event) => {
+                if (requestOperation !== reverseOperation) return;
+                reverseProgress.value = Math.min(1, Math.max(0, event.loaded));
+                reverseProgress.hidden = false;
+                const percent = Math.floor(reverseProgress.value * 100);
+                const changed = requestInputVersion !== inputVersion || requestEnglishVersion !== englishVersion;
+                reverseStatus.textContent = changed
+                  ? `逆翻訳モデルのダウンロード中 ${percent}%。入力が変更されたため、完了後に再実行してください。`
+                  : `逆翻訳モデルをダウンロード中 ${percent}%`;
+              });
+            },
+          });
+        }
+
+        if (requestInputVersion !== inputVersion || requestEnglishVersion !== englishVersion || text !== english.value.trim()) return;
+        reverseProgress.hidden = true;
+        reverseStatus.textContent = '中国語に翻訳しています…';
+        const translatedText = await reverseTranslator.translate(text);
+        if (requestInputVersion === inputVersion && requestEnglishVersion === englishVersion && text === english.value.trim()) {
+          applyingReverseTranslation = true;
+          source.value = translatedText;
+          source.dispatchEvent(new Event('input', { bubbles: true }));
+          applyingReverseTranslation = false;
+          applied = true;
+          reverseStatus.textContent = '中国語欄に反映しました。';
+        }
+      } catch (error) {
+        applyingReverseTranslation = false;
+        if (requestInputVersion === inputVersion && requestEnglishVersion === englishVersion) {
+          reverseStatus.textContent = `逆翻訳に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      } finally {
+        reverseBusy = false;
+        reverseProgress.hidden = true;
+        if (!applied && (requestInputVersion !== inputVersion || requestEnglishVersion !== englishVersion)) {
+          reverseStatus.textContent = '入力が変更されたため古い結果は破棄しました。もう一度逆翻訳してください。';
+        }
+        updateTranslateButton();
+        updateReverseButton();
       }
     });
 
