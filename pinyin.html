@@ -118,9 +118,32 @@
       gap: 12px;
       margin-top: 12px;
     }
+    .speech-controls {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-top: 24px;
+    }
+    .speech-choice { flex: 1; min-width: 0; }
+    .speech-choice label {
+      display: block;
+      margin-bottom: 8px;
+      color: #aeb2aa;
+      font-size: 13px;
+    }
+    .speech-choice select { width: 100%; }
+    .speech-controls button { min-width: 104px; }
     #status {
       min-height: 1.5em;
       margin: 0;
+      color: #858d80;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    #speech-status {
+      min-height: 1.5em;
+      margin: 9px 0 0;
       color: #858d80;
       font-size: 11px;
       line-height: 1.5;
@@ -169,7 +192,18 @@
       <button id="copy" type="button" disabled>コピー</button>
     </div>
 
-    <p class="footnote">声調や読みは文脈によって変わることがあります。入力した文章はこのブラウザー内で変換され、外部には送信されません。</p>
+    <div class="speech-controls">
+      <div class="speech-choice">
+        <label for="speech-voice">読み上げ音声</label>
+        <select id="speech-voice" disabled>
+          <option>音声を確認中…</option>
+        </select>
+      </div>
+      <button id="speak" type="button" disabled>▶ 中国語を再生</button>
+    </div>
+    <p id="speech-status" role="status" aria-live="polite">中国語音声を確認中…</p>
+
+    <p class="footnote">声調や読みは文脈によって変わることがあります。変換はブラウザー内で行います。読み上げにはブラウザー内蔵の中国語音声を使い、音声処理時のデータの扱いはブラウザーやOSの仕様によります。</p>
     <a class="back-link" href="index.html">← top</a>
   </main>
 
@@ -179,6 +213,105 @@
     const result = document.getElementById('result');
     const status = document.getElementById('status');
     const copy = document.getElementById('copy');
+    const speechVoice = document.getElementById('speech-voice');
+    const speak = document.getElementById('speak');
+    const speechStatus = document.getElementById('speech-status');
+    const supportsSpeech = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+    let chineseVoices = [];
+    let isSpeaking = false;
+    let speechToken = 0;
+
+    const updateSpeakButton = () => {
+      speak.disabled = !supportsSpeech || chineseVoices.length === 0 || !source.value.trim();
+    };
+
+    const stopSpeaking = (message = '読み上げを停止しました') => {
+      if (!isSpeaking) return;
+      speechToken += 1;
+      isSpeaking = false;
+      speechSynthesis.cancel();
+      speak.textContent = '▶ 中国語を再生';
+      speechStatus.textContent = message;
+    };
+
+    const loadChineseVoices = () => {
+      if (!supportsSpeech) {
+        speechVoice.innerHTML = '<option>このブラウザーは非対応です</option>';
+        speechStatus.textContent = 'このブラウザーは音声読み上げに対応していません。';
+        updateSpeakButton();
+        return;
+      }
+
+      chineseVoices = speechSynthesis.getVoices()
+        .filter((voice) => /^(zh|cmn)([-_]|$)/i.test(voice.lang))
+        .sort((a, b) => Number(/microsoft/i.test(b.name)) - Number(/microsoft/i.test(a.name)));
+      speechVoice.replaceChildren();
+
+      if (chineseVoices.length === 0) {
+        speechVoice.add(new Option('中国語音声がありません', ''));
+        speechVoice.disabled = true;
+        speechStatus.textContent = '中国語音声が見つかりません。Edgeの音声設定か、OSの中国語音声を確認してください。';
+      } else {
+        chineseVoices.forEach((voice, index) => {
+          speechVoice.add(new Option(`${voice.name} (${voice.lang})`, String(index)));
+        });
+        speechVoice.disabled = false;
+        speechStatus.textContent = /microsoft/i.test(chineseVoices[0].name)
+          ? 'Microsoft の中国語音声を選択しています。'
+          : 'ブラウザーの中国語音声を選択しています。';
+      }
+      updateSpeakButton();
+    };
+
+    if (supportsSpeech) {
+      speechSynthesis.addEventListener('voiceschanged', loadChineseVoices);
+      loadChineseVoices();
+    } else {
+      loadChineseVoices();
+    }
+
+    source.addEventListener('input', () => {
+      stopSpeaking('入力が変更されたため、読み上げを停止しました。');
+      updateSpeakButton();
+    });
+
+    speak.addEventListener('click', () => {
+      if (isSpeaking) {
+        stopSpeaking();
+        return;
+      }
+      const text = source.value.trim();
+      const voice = chineseVoices[Number(speechVoice.value)];
+      if (!text || !voice) return;
+
+      speechSynthesis.cancel();
+      const token = ++speechToken;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+      utterance.onstart = () => {
+        if (token !== speechToken) return;
+        isSpeaking = true;
+        speak.textContent = '■ 停止';
+        speechStatus.textContent = `読み上げ中：${voice.name}`;
+      };
+      utterance.onend = () => {
+        if (token !== speechToken) return;
+        isSpeaking = false;
+        speak.textContent = '▶ 中国語を再生';
+        speechStatus.textContent = '読み上げが終わりました。';
+      };
+      utterance.onerror = (event) => {
+        if (token !== speechToken) return;
+        isSpeaking = false;
+        speak.textContent = '▶ 中国語を再生';
+        speechStatus.textContent = `読み上げに失敗しました: ${event.error}`;
+      };
+      isSpeaking = true;
+      speak.textContent = '■ 停止';
+      speechStatus.textContent = `読み上げを開始します：${voice.name}`;
+      speechSynthesis.speak(utterance);
+    });
 
     try {
       const { pinyin } = await import('https://cdn.jsdelivr.net/npm/pinyin-pro@3.29.5/dist/index.mjs');
@@ -189,6 +322,7 @@
           : '';
         copy.disabled = result.textContent.length === 0;
         status.textContent = result.textContent ? '変換しました' : '中国語を入力してください';
+        updateSpeakButton();
       };
 
       source.addEventListener('input', convert);
