@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a09">
+  <title>Brown noise</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Helvetica Neue", "Yu Gothic", sans-serif;
+      background: #090a09;
+      color: #d4d6d1;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-width: 280px;
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 32px 20px;
+      background:
+        radial-gradient(ellipse at 50% 44%, #151914 0, #0b0d0b 42%, #090a09 76%);
+    }
+    main {
+      width: min(100%, 440px);
+      padding: 34px clamp(22px, 7vw, 44px) 28px;
+      border: 1px solid #292d28;
+      background: rgb(10 12 10 / 72%);
+      box-shadow: 0 24px 100px rgb(0 0 0 / 35%);
+    }
+    .eyebrow {
+      margin: 0;
+      color: #858d80;
+      font: 11px/1.5 ui-monospace, monospace;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 10px 0 0;
+      font-size: clamp(28px, 8vw, 38px);
+      font-weight: 400;
+      letter-spacing: 0.025em;
+    }
+    .description {
+      margin: 9px 0 0;
+      color: #8e938b;
+      font-size: 13px;
+      line-height: 1.8;
+    }
+    .visualizer {
+      display: block;
+      width: 100%;
+      height: 112px;
+      margin: 28px 0 20px;
+      border-top: 1px solid #20241f;
+      border-bottom: 1px solid #20241f;
+    }
+    .playback {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .play-button {
+      width: 58px;
+      height: 58px;
+      flex: 0 0 auto;
+      display: grid;
+      place-items: center;
+      border: 1px solid #66725e;
+      border-radius: 50%;
+      background: #161b15;
+      color: #d6dfcc;
+      cursor: pointer;
+      transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+    }
+    .play-button:hover:not(:disabled) {
+      transform: scale(1.04);
+      border-color: #a0b28f;
+      background: #20281d;
+    }
+    .play-button:focus-visible, select:focus-visible, input:focus-visible {
+      outline: 2px solid #a0b28f;
+      outline-offset: 3px;
+    }
+    .play-button:disabled { cursor: wait; opacity: 0.65; }
+    .play-button svg { width: 19px; height: 19px; fill: currentColor; }
+    .playback-copy { min-width: 0; }
+    .playback-copy p { margin: 0; }
+    #playback-status { color: #d4d6d1; font-size: 14px; }
+    #timer-status { margin-top: 5px; color: #858d80; font: 11px/1.5 ui-monospace, monospace; }
+    .controls { margin-top: 30px; }
+    .control {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 54px;
+      border-top: 1px solid #20241f;
+    }
+    .control label { color: #aeb2aa; font-size: 13px; }
+    .volume-control { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; }
+    .volume-control label { grid-column: 1 / -1; }
+    input[type="range"] {
+      width: 100%;
+      height: 20px;
+      margin: 0;
+      accent-color: #9aaa8c;
+      cursor: pointer;
+    }
+    output {
+      min-width: 3ch;
+      color: #858d80;
+      font: 12px ui-monospace, monospace;
+      text-align: right;
+    }
+    select {
+      max-width: 160px;
+      padding: 8px 24px 8px 10px;
+      border: 1px solid #30352e;
+      border-radius: 0;
+      background: #111410;
+      color: #c7cbc2;
+      font: inherit;
+      font-size: 12px;
+    }
+    .footnote {
+      margin: 24px 0 0;
+      color: #696f66;
+      font-size: 11px;
+      line-height: 1.8;
+    }
+    .back-link {
+      display: inline-block;
+      margin-top: 22px;
+      color: #858d80;
+      font: 11px ui-monospace, monospace;
+      text-decoration: none;
+    }
+    .back-link:hover { color: #c7cbc2; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">sound / 01</p>
+    <h1>Brown noise</h1>
+    <p class="description">低く、ゆっくりしたノイズ。</p>
+
+    <canvas class="visualizer" id="visualizer" aria-hidden="true"></canvas>
+
+    <section class="playback" aria-label="再生">
+      <button class="play-button" id="play-button" type="button" aria-label="再生">
+        <svg id="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg>
+        <svg id="stop-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M7 7h10v10H7z"></path></svg>
+      </button>
+      <div class="playback-copy" aria-live="polite">
+        <p id="playback-status">停止中</p>
+        <p id="timer-status">タイマーなし</p>
+      </div>
+    </section>
+
+    <section class="controls" aria-label="再生設定">
+      <div class="control volume-control">
+        <label for="volume">音量</label>
+        <input id="volume" type="range" min="0" max="100" value="35">
+        <output id="volume-value" for="volume">35%</output>
+      </div>
+      <div class="control">
+        <label for="sleep-timer">スリープタイマー</label>
+        <select id="sleep-timer">
+          <option value="0">設定しない</option>
+          <option value="15">15分</option>
+          <option value="30">30分</option>
+          <option value="60">60分</option>
+        </select>
+      </div>
+    </section>
+
+    <p class="footnote">音量は控えめに設定しています。必要に応じて端末の音量も調整してください。</p>
+    <a class="back-link" href="index.html">← top</a>
+  </main>
+
+  <script>
+    (() => {
+      const playButton = document.getElementById('play-button');
+      const playIcon = document.getElementById('play-icon');
+      const stopIcon = document.getElementById('stop-icon');
+      const playbackStatus = document.getElementById('playback-status');
+      const timerStatus = document.getElementById('timer-status');
+      const volume = document.getElementById('volume');
+      const volumeValue = document.getElementById('volume-value');
+      const sleepTimer = document.getElementById('sleep-timer');
+      const canvas = document.getElementById('visualizer');
+      const context = canvas.getContext('2d');
+      let audioContext = null;
+      let sourceNode = null;
+      let gainNode = null;
+      let analyserNode = null;
+      let animationFrame = 0;
+      let timerInterval = 0;
+      let timerEnd = 0;
+      let isPlaying = false;
+
+      const draw = () => {
+        const bounds = canvas.getBoundingClientRect();
+        const pixelRatio = window.devicePixelRatio || 1;
+        const width = Math.round(bounds.width * pixelRatio);
+        const height = Math.round(bounds.height * pixelRatio);
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        context.clearRect(0, 0, bounds.width, bounds.height);
+        context.strokeStyle = '#73856a';
+        context.lineWidth = 1.2;
+        context.beginPath();
+        if (isPlaying && analyserNode) {
+          const samples = new Uint8Array(analyserNode.fftSize);
+          analyserNode.getByteTimeDomainData(samples);
+          for (let i = 0; i < samples.length; i += 1) {
+            const x = (i / (samples.length - 1)) * bounds.width;
+            const y = (samples[i] / 255) * bounds.height;
+            if (i === 0) context.moveTo(x, y);
+            else context.lineTo(x, y);
+          }
+        } else {
+          context.moveTo(0, bounds.height / 2);
+          context.lineTo(bounds.width, bounds.height / 2);
+        }
+        context.stroke();
+        if (isPlaying) animationFrame = requestAnimationFrame(draw);
+      };
+
+      const clearTimer = () => {
+        window.clearInterval(timerInterval);
+        timerInterval = 0;
+        timerEnd = 0;
+      };
+
+      const updateTimer = () => {
+        if (!timerEnd) {
+          timerStatus.textContent = 'タイマーなし';
+          return;
+        }
+        const secondsLeft = Math.max(0, Math.ceil((timerEnd - Date.now()) / 1000));
+        if (secondsLeft === 0) {
+          stopPlayback('タイマーが終了しました');
+          return;
+        }
+        const minutes = Math.floor(secondsLeft / 60);
+        const seconds = String(secondsLeft % 60).padStart(2, '0');
+        timerStatus.textContent = `停止まで ${minutes}:${seconds}`;
+      };
+
+      const startTimer = () => {
+        clearTimer();
+        const minutes = Number(sleepTimer.value);
+        if (!minutes) {
+          updateTimer();
+          return;
+        }
+        timerEnd = Date.now() + minutes * 60 * 1000;
+        updateTimer();
+        timerInterval = window.setInterval(updateTimer, 1000);
+      };
+
+      const stopPlayback = (message = '停止中') => {
+        isPlaying = false;
+        clearTimer();
+        timerStatus.textContent = message === 'タイマーが終了しました' ? 'タイマー終了' : 'タイマーなし';
+        cancelAnimationFrame(animationFrame);
+        animationFrame = 0;
+        playbackStatus.textContent = message;
+        playButton.setAttribute('aria-label', '再生');
+        playIcon.hidden = false;
+        stopIcon.hidden = true;
+        const oldContext = audioContext;
+        const oldSource = sourceNode;
+        const oldGain = gainNode;
+        audioContext = null;
+        sourceNode = null;
+        gainNode = null;
+        analyserNode = null;
+        if (oldContext && oldSource && oldGain) {
+          const stopAt = oldContext.currentTime + 0.08;
+          oldGain.gain.cancelScheduledValues(oldContext.currentTime);
+          oldGain.gain.setValueAtTime(oldGain.gain.value, oldContext.currentTime);
+          oldGain.gain.linearRampToValueAtTime(0, stopAt);
+          oldSource.onended = () => { void oldContext.close(); };
+          oldSource.stop(stopAt);
+        }
+        draw();
+      };
+
+      const createNoiseBuffer = (audio, seconds = 12) => {
+        const length = audio.sampleRate * seconds;
+        const buffer = audio.createBuffer(1, length, audio.sampleRate);
+        const samples = buffer.getChannelData(0);
+        let previous = 0;
+        const fadeLength = Math.floor(audio.sampleRate * 0.04);
+        for (let i = 0; i < length; i += 1) {
+          const white = Math.random() * 2 - 1;
+          previous = (previous + 0.02 * white) / 1.02;
+          const fadeIn = Math.min(1, i / fadeLength);
+          const fadeOut = Math.min(1, (length - 1 - i) / fadeLength);
+          samples[i] = previous * 3.5 * Math.min(fadeIn, fadeOut);
+        }
+        return buffer;
+      };
+
+      const startPlayback = async () => {
+        if (isPlaying) return;
+        playButton.disabled = true;
+        playbackStatus.textContent = '準備中…';
+        let audio;
+        let source;
+        try {
+          audio = new AudioContext();
+          source = audio.createBufferSource();
+          source.buffer = createNoiseBuffer(audio);
+          source.loop = true;
+          const highPass = audio.createBiquadFilter();
+          highPass.type = 'highpass';
+          highPass.frequency.value = 20;
+          const gain = audio.createGain();
+          gain.gain.value = Number(volume.value) / 100;
+          const analyser = audio.createAnalyser();
+          analyser.fftSize = 2048;
+          source.connect(highPass);
+          highPass.connect(gain);
+          gain.connect(analyser);
+          analyser.connect(audio.destination);
+          await audio.resume();
+          source.start();
+          audioContext = audio;
+          sourceNode = source;
+          gainNode = gain;
+          analyserNode = analyser;
+          isPlaying = true;
+          playbackStatus.textContent = '再生中';
+          playButton.setAttribute('aria-label', '停止');
+          playIcon.hidden = true;
+          stopIcon.hidden = false;
+          startTimer();
+          draw();
+        } catch (error) {
+          if (source) source.disconnect();
+          if (audio && audio.state !== 'closed') await audio.close();
+          playbackStatus.textContent = `再生できませんでした: ${error instanceof Error ? error.message : String(error)}`;
+        } finally {
+          playButton.disabled = false;
+        }
+      };
+
+      playButton.addEventListener('click', () => {
+        if (isPlaying) stopPlayback();
+        else void startPlayback();
+      });
+
+      volume.addEventListener('input', () => {
+        volumeValue.value = `${volume.value}%`;
+        volumeValue.textContent = `${volume.value}%`;
+        if (audioContext && gainNode) {
+          gainNode.gain.setTargetAtTime(Number(volume.value) / 100, audioContext.currentTime, 0.02);
+        }
+      });
+
+      sleepTimer.addEventListener('change', () => {
+        if (isPlaying) startTimer();
+      });
+
+      window.addEventListener('resize', draw);
+      draw();
+    })();
+  </script>
+</body>
+</html>
